@@ -12,15 +12,12 @@ if [[ "$RESPONSE" != *"Uninstall"* ]]; then
     exit 0
 fi
 
-launchctl bootout "gui/$CONSOLE_UID/com.isdelnorte.nomusic" 2>/dev/null || true
-
-# Per-user plist left by 1.0.x
-rm -f "$CONSOLE_HOME/Library/LaunchAgents/com.isdelnorte.nomusic.plist"
-
-osascript -e 'do shell script "rm -f /usr/local/bin/nomusic /Library/LaunchAgents/com.isdelnorte.nomusic.plist && rm -rf /Applications/NoMusic\\ Uninstaller.app && (pkgutil --forget com.isdelnorte.nomusic >/dev/null 2>&1 || true)" with administrator privileges' 2>/dev/null
-
-if [ $? -eq 0 ]; then
+# Files first: if the password prompt is cancelled, NoMusic keeps running untouched.
+if osascript -e 'do shell script "rm -f /usr/local/bin/nomusic /Library/LaunchAgents/com.isdelnorte.nomusic.plist && rm -rf /Applications/NoMusic\\ Uninstaller.app && (pkgutil --forget com.isdelnorte.nomusic >/dev/null 2>&1 || true)" with administrator privileges' 2>/dev/null; then
+    launchctl bootout "gui/$CONSOLE_UID/com.isdelnorte.nomusic" 2>/dev/null || true
+    # Per-user plist left by 1.0.x
+    rm -f "$CONSOLE_HOME/Library/LaunchAgents/com.isdelnorte.nomusic.plist"
     osascript -e 'display dialog "NoMusic has been uninstalled successfully." buttons {"OK"} default button "OK" with title "NoMusic Uninstaller"'
 else
-    osascript -e 'display dialog "Uninstallation was cancelled or failed.\nThe LaunchAgent has been stopped but files may remain." buttons {"OK"} default button "OK" with icon caution with title "NoMusic Uninstaller"'
+    osascript -e 'display dialog "Uninstallation was cancelled or failed.\nNoMusic is still running." buttons {"OK"} default button "OK" with icon caution with title "NoMusic Uninstaller"'
 fi
