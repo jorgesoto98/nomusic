@@ -2,7 +2,7 @@
 set -e
 
 # ─── Configuration ───────────────────────────────────────────────
-VERSION="${VERSION:-1.1.0}"
+: "${VERSION:?Set VERSION to the release you are building (e.g. VERSION=1.2.0)}"
 IDENTIFIER="com.isdelnorte.nomusic"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
@@ -22,6 +22,9 @@ if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" &>/dev/null; 
     exit 1
 fi
 
+echo "==> Running checks"
+"$SCRIPT_DIR/test.sh"
+
 echo "==> Building NoMusic $VERSION"
 
 # ─── Clean ────────────────────────────────────────────────────────
@@ -29,13 +32,17 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR" "$STAGING/usr/local/bin" "$STAGING/Library/LaunchAgents" "$PKG_SCRIPTS"
 
 # ─── Compile universal binary ─────────────────────────────────────
+# The embedded Info.plist carries the text macOS shows when it asks for
+# permission to control Spotify.
+EMBED_PLIST=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$SCRIPT_DIR/nomusic-Info.plist")
+
 echo "==> Compiling arm64..."
 swiftc "$SCRIPT_DIR/nomusic.swift" -o "$BUILD_DIR/nomusic-arm64" -O \
-    -target arm64-apple-macosx11.0
+    -target arm64-apple-macosx11.0 "${EMBED_PLIST[@]}"
 
 echo "==> Compiling x86_64..."
 swiftc "$SCRIPT_DIR/nomusic.swift" -o "$BUILD_DIR/nomusic-x86_64" -O \
-    -target x86_64-apple-macosx10.15
+    -target x86_64-apple-macosx10.15 "${EMBED_PLIST[@]}"
 
 echo "==> Creating universal binary..."
 lipo -create "$BUILD_DIR/nomusic-arm64" "$BUILD_DIR/nomusic-x86_64" \
@@ -44,7 +51,10 @@ chmod +x "$STAGING/usr/local/bin/nomusic"
 
 # ─── Sign the binary ──────────────────────────────────────────────
 echo "==> Signing binary..."
+# Same identifier as 1.x: macOS ties the "control Spotify" permission to it, so
+# changing it could make every user grant the permission again.
 codesign --sign "$DEVELOPER_ID_APP" \
+    --identifier nomusic \
     --options runtime \
     --entitlements "$SCRIPT_DIR/entitlements.plist" \
     --timestamp \

@@ -14,13 +14,20 @@ pass() { echo "  ok   $1"; }
 fail() { echo "  FAIL $1" >&2; FAILED=1; }
 
 echo "==> Compile"
+EMBED_PLIST=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$SCRIPT_DIR/nomusic-Info.plist")
 for TARGET in arm64-apple-macosx11.0 x86_64-apple-macosx10.15; do
-    if OUT=$(swiftc "$SCRIPT_DIR/nomusic.swift" -O -target "$TARGET" -o "$TMP/nomusic-$TARGET" 2>&1); then
+    if OUT=$(swiftc "$SCRIPT_DIR/nomusic.swift" -O -target "$TARGET" "${EMBED_PLIST[@]}" -o "$TMP/nomusic-$TARGET" 2>&1); then
         if [ -n "$OUT" ]; then fail "$TARGET compiles with warnings:"; echo "$OUT" >&2; else pass "$TARGET"; fi
     else
         fail "$TARGET does not compile:"; echo "$OUT" >&2
     fi
 done
+if plutil -lint -s "$SCRIPT_DIR/nomusic-Info.plist" \
+    && launchctl plist __TEXT,__info_plist "$TMP/nomusic-arm64-apple-macosx11.0" 2>/dev/null | grep -q NSAppleEventsUsageDescription; then
+    pass "binary carries the Spotify permission text"
+else
+    fail "binary lost NSAppleEventsUsageDescription"
+fi
 
 echo "==> Shell scripts"
 SCRIPTS=(install.sh uninstall.sh build-pkg.sh test.sh scripts/preinstall scripts/postinstall uninstaller/uninstall)
@@ -62,6 +69,13 @@ if plutil -lint -s "$TMP/Info.plist" && ! grep -q '__VERSION__' "$TMP/Info.plist
     pass "uninstaller Info.plist takes VERSION"
 else
     fail "uninstaller Info.plist is invalid or keeps a __VERSION__ marker"
+fi
+
+# Without it, Apple Silicon runs script-only apps through Rosetta.
+if [ "$(plutil -extract LSArchitecturePriority.0 raw "$TMP/Info.plist" 2>/dev/null)" = "arm64" ]; then
+    pass "uninstaller runs natively on Apple Silicon"
+else
+    fail "uninstaller Info.plist lost LSArchitecturePriority"
 fi
 
 echo "==> Package payload (unsigned)"
