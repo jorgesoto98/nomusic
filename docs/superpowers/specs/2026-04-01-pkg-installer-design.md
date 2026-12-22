@@ -1,8 +1,8 @@
 # NoMusic .pkg Installer — Design Spec
 
-> Actualizado el 2026-10-09: el agente se instala en `/Library/LaunchAgents` (para todos los
+> Actualizado el 2026-12-22 (1.2.0; ver "Historial" al final). Desde el 2026-10-09 el agente se instala en `/Library/LaunchAgents` (para todos los
 > usuarios) desde una sola plantilla, y hay `test.sh`. La versión original de abril
-> instalaba el plist en la carpeta de cada usuario; ver "Historial" al final.
+> instalaba el plist en la carpeta de cada usuario.
 
 ## Objetivo
 
@@ -20,17 +20,30 @@ Crear un instalador `.pkg` firmado y notarizado para que usuarios no técnicos i
 | Plist | Una sola plantilla (`com.isdelnorte.nomusic.plist`) con el marcador `__NOMUSIC_BIN__` | Un único lugar con los ajustes del agente para el `.pkg` y para `install.sh` |
 | Desinstalación | App + script | Cubre usuarios técnicos y no técnicos |
 
-**Consecuencia:** con el `.pkg`, NoMusic corre para **todos** los usuarios de la Mac, no solo para quien la instaló.
+**Consecuencia:** con el `.pkg`, NoMusic corre para **todos** los usuarios de la Mac. Quien quiera usar Apple Music la abre con Shift presionado, y en una Mac sin Spotify NoMusic la deja abierta.
+
+## Comportamiento del agente (`nomusic.swift`)
+
+| Situación | Qué hace |
+|-----------|----------|
+| Se abre Apple Music | La cierra, abre Spotify y le pide reproducir |
+| Se abre con Shift presionado | La deja abierta, también al despertar la Mac |
+| Spotify no está instalado | Deja Apple Music abierta |
+| Apple Music ya estaba abierta al arrancar el agente o al despertar la Mac | La cierra; Spotify se queda como estaba |
+
+**Reproducir:** revisa cada segundo que Spotify esté sonando y repite la orden, hasta 15 veces. Se detiene antes si Spotify se cierra o si falta el permiso de automatización (error -1743).
+
+**Registro:** cada acción y cada error van al registro de macOS, subsistema `com.isdelnorte.nomusic`. En zsh `log` es un comando interno, así que hay que escribir la ruta completa: `/usr/bin/log show --last 1h --predicate 'subsystem == "com.isdelnorte.nomusic"'`.
 
 ## Componentes
 
 ### 1. `build-pkg.sh` — Script maestro
 
-Script que orquesta todo el proceso de build:
+Script que orquesta todo el proceso de build. Primero corre `test.sh` y se detiene si algo falla:
 
-1. Compila `nomusic.swift` dos veces (arm64 para macOS 11+, x86_64 para macOS 10.15+)
+1. Compila `nomusic.swift` dos veces (arm64 para macOS 11+, x86_64 para macOS 10.15+), con `nomusic-Info.plist` incrustado (texto que macOS muestra al pedir permiso para controlar Spotify)
 2. Une los binarios con `lipo -create` → binario universal
-3. Firma el binario con `codesign` (Developer ID Application, hardened runtime, `entitlements.plist` con `com.apple.security.automation.apple-events` para poder darle play a Spotify)
+3. Firma el binario con `codesign` (Developer ID Application, hardened runtime, `entitlements.plist` con `com.apple.security.automation.apple-events` para poder darle play a Spotify). El identificador de firma sigue siendo `nomusic`, el de la 1.x: macOS liga a él el permiso de automatización
 4. Genera el plist del agente desde la plantilla, con `__NOMUSIC_BIN__` → `/usr/local/bin/nomusic`, en `staging/Library/LaunchAgents/` con permisos 644
 5. Construye NoMusic Uninstaller.app
 6. Firma el Uninstaller.app
@@ -43,7 +56,7 @@ Script que orquesta todo el proceso de build:
 - `DEVELOPER_ID_APP` — identidad de firma para binarios (ej: "Developer ID Application: Nombre (TEAMID)")
 - `DEVELOPER_ID_INSTALLER` — identidad de firma para .pkg (ej: "Developer ID Installer: Nombre (TEAMID)")
 - `NOTARY_PROFILE` — opcional, perfil del llavero para notarizar, por omisión `isdelnorte-notary`
-- `VERSION` — opcional, por omisión `1.1.0`. Es la única fuente del número de versión: `build-pkg.sh` lo pone en `distribution.xml` y en el `Info.plist` del desinstalador, que en el repo llevan el marcador `__VERSION__`
+- `VERSION` — obligatoria. Es la única fuente del número de versión: `build-pkg.sh` lo pone en `distribution.xml` y en el `Info.plist` del desinstalador, que en el repo llevan el marcador `__VERSION__`
 
 **Credenciales de notarización:** viven en el llavero de inicio de sesión, no en `.env`. El
 perfil `isdelnorte-notary` usa la llave de la API de App Store Connect (`.p8`, en
@@ -89,9 +102,11 @@ NoMusic Uninstaller.app/
 
 **Comportamiento del script `uninstall`:**
 1. Muestra diálogo de confirmación con `osascript`
-2. Si confirma: `launchctl bootout` del usuario con sesión abierta y borra el plist por usuario de la 1.0.x
-3. Con permisos de administrador: borra `/usr/local/bin/nomusic`, `/Library/LaunchAgents/com.isdelnorte.nomusic.plist` y la propia `.app`, y quita el recibo con `pkgutil --forget com.isdelnorte.nomusic`
+2. Con permisos de administrador: borra `/usr/local/bin/nomusic`, `/Library/LaunchAgents/com.isdelnorte.nomusic.plist` y la propia `.app`, y quita el recibo con `pkgutil --forget com.isdelnorte.nomusic`
+3. Si lo anterior salió bien: `launchctl bootout` del usuario con sesión abierta y borra el plist por usuario de la 1.0.x. Si se cancela la contraseña, NoMusic sigue corriendo
 4. Muestra diálogo de éxito/error
+
+`Info.plist` lleva `LSArchitecturePriority` con `arm64` primero: sin eso, Apple Silicon corre con Rosetta las apps cuyo ejecutable es un script.
 
 En otros usuarios con sesión abierta, NoMusic sigue corriendo hasta que cierren sesión (el plist ya no existe, así que no vuelve a arrancar).
 
@@ -112,9 +127,9 @@ Si ya existe `/Library/LaunchAgents/com.isdelnorte.nomusic.plist` (instalación 
 ## Pruebas (`test.sh`)
 
 Revisiones antes de publicar, sin credenciales de firma:
-1. `nomusic.swift` compila para arm64 (macOS 11) y x86_64 (macOS 10.15), sin advertencias
+1. `nomusic.swift` compila para arm64 (macOS 11) y x86_64 (macOS 10.15), sin advertencias, y el binario lleva el texto del permiso
 2. Sintaxis (`bash -n`) de todos los scripts, y `shellcheck` si está instalado
-3. La plantilla genera un plist válido con el `Label` y la ruta correctos para los dos caminos, y conserva el marcador
+3. La plantilla genera un plist válido con el `Label` y la ruta correctos para los dos caminos, y conserva el marcador; el desinstalador conserva `LSArchitecturePriority`
 4. Un `.pkg` de prueba sin firmar con el mismo layout que `build-pkg.sh`: el plist queda root:wheel 644 y el binario root:wheel ejecutable
 
 No cubre la prueba que más importa, que es manual: presionar Play con Apple Music cerrado y confirmar que se cierra y suena Spotify.
@@ -124,6 +139,7 @@ No cubre la prueba que más importa, que es manual: presionar Play con Apple Mus
 ```
 apple_spotify_button/
 ├── nomusic.swift                 # Código fuente
+├── nomusic-Info.plist            # Texto del permiso, incrustado en el binario
 ├── com.isdelnorte.nomusic.plist  # Plantilla del LaunchAgent (__NOMUSIC_BIN__)
 ├── entitlements.plist            # Permiso de Apple Events para el binario firmado
 ├── install.sh / uninstall.sh     # Instalación manual
@@ -190,3 +206,4 @@ VERSION=X.Y.Z ./build-pkg.sh
 y ese mismo día el perfil pasa a usar la llave `.p8` de la API de App Store Connect en lugar de
 la contraseña de app. Se llamó primero `nomusic-notary` y se renombró a `isdelnorte-notary`
 porque lo comparten todas las apps (NoMusic y Desklot).
+- **2026-12-22 (1.2.0):** Shift deja abrir Apple Music; sin Spotify instalado NoMusic no interviene; la orden de reproducir se reintenta y todo queda en el registro de macOS; al iniciar sesión o despertar solo se cierra Apple Music; el desinstalador corre nativo en Apple Silicon y ya no detiene NoMusic si se cancela la contraseña; `build-pkg.sh` corre `test.sh` y exige `VERSION`.
