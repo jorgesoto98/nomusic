@@ -12,7 +12,8 @@ if [ -f "/Library/LaunchAgents/$PLIST_NAME" ]; then
 fi
 
 echo "Compiling NoMusic..."
-swiftc "$SCRIPT_DIR/nomusic.swift" -o "$SCRIPT_DIR/nomusic" -O
+swiftc "$SCRIPT_DIR/nomusic.swift" -o "$SCRIPT_DIR/nomusic" -O \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$SCRIPT_DIR/nomusic-Info.plist"
 
 echo "Installing NoMusic..."
 mkdir -p "$BIN_DIR"

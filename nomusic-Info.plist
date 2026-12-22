@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded into the nomusic binary at link time (section __TEXT,__info_plist).
+     No CFBundleIdentifier on purpose: see the codesign step in build-pkg.sh. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>NoMusic</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>NoMusic tells Spotify to start playing when you press Play.</string>
+</dict>
+</plist>
